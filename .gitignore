@@ -8,3 +8,5 @@ __pycache__/
 .graphify_*.json
 .graphify_*.txt
 graphify-out/
+
+.codex
