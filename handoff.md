@@ -1,145 +1,381 @@
-# FlipFlop Bot — Handoff
+# GameArena project handoff
 
-Rebuild of the GameArena FlipFlop bot (3×3 and 5×5), done 2026-07-13.
+Updated: 2026-07-14
 
-## What happened before this session
+This is the current handoff for the whole `game_arena` repository. It replaces
+the older FlipFlop-only handoff and separates verified results from assumptions
+and future plans.
 
-The bot's source files (`engine.py`, `search.py`, `greedy.py`, `bot.py`,
-`selfplay.py`) had been deleted from disk. The folder had no git repo, so
-there was no way to recover them through version control. They were
-recovered from the Windows Recycle Bin (`$R*` files under
-`C:\$Recycle.Bin\...`), which is how this session was able to read them at
-all before rebuilding.
+## 1. Executive summary
 
-Reading the recovered files together turned up the real reason a rebuild
-was needed, not just a restore: `engine.py` had been corrected to use two
-separate per-color goal squares (each side's goal is the middle of *its
-own* home row), but `search.py`, `greedy.py`, `bot.py`, and `selfplay.py`
-still imported `is_center` / `center` — leftovers from an earlier, wrong
-assumption that both players shared one goal square at the board's
-geometric center. That mismatch means every prior test result (the bot
-losing while its own eval said it was winning, greedy beating search at
-longer time budgets, the "20-game" selfplay batch) was measuring a bot
-built against a fictitious version of the game. None of it carries over.
+The active competition implementation is the **full FlipFlop bot** under
+`bots/flipflop/`. It supports both 3x3 and 5x5 with one rules engine and one
+search core.
 
-## What I did this session
+The full bot is implemented and passes its offline correctness gates. A live
+5x5 practice session as Black successfully submitted a complete sequence of
+moves without a local/server rules-mismatch warning. Competitive matchmaking
+has not been validated, and live play as White still needs explicit testing.
 
-1. Recovered and read the deleted files, diagnosed the `is_center` vs
-   `goal_square(n, color)` version mismatch above.
-2. Rebuilt `engine.py`, `search.py`, `greedy.py`, `bot.py`, `selfplay.py`
-   from scratch against the corrected two-goal-square rules (see
-   `FlipFlop_3x3_5x5_Game_and_Bot_Strategy (1).md` for the rules writeup).
-3. Made two changes beyond a straight port of the old design:
-   - Home row (which physical row belongs to which color) is inferred at
-     runtime from the actual board (`infer_home_rows`), not hardcoded —
-     the practice room credentials in `.env` were stale
-     (`ROOM_NOT_FOUND` when tested), so there was no way to confirm board
-     orientation against the live server directly.
-   - `best_move()` and `greedy_move()` tie-break randomly among
-     equal-value moves. The old `selfplay.py` had a real bug: both
-     policies were fully deterministic, so a "20-game" batch was actually
-     2 distinct games replayed 10 times each. Random tie-breaking fixes
-     that for good, not just for this test run.
-4. Ran self-checks on `engine.py` and `search.py` (both pass; 3×3 solves
-   exactly — forced win for White, depth 15, well under 5s).
-5. Ran two smoke-test batches via `selfplay.py`: 4 games at 1.5s/move and
-   4 games at 8.0s/move (the configured `SEARCH_TIME_BUDGET`). Search beat
-   greedy 3/4 at both budgets, winning as both colors, with real
-   variation in game length (12–24 plies) — no repeat of the old
-   "more time makes search worse" pathology.
-6. `git init` in the folder and committed everything except `.env`
-   (contains live bot credentials). This folder had never been under
-   version control before, which is exactly how the source files were
-   able to disappear with no recovery path other than the Recycle Bin.
+FlipFour is now implemented locally through offline self-play: rules engine,
+alpha-beta search, SDK adapter, tests, and both-color baseline leagues. It has
+not made a live practice or competitive connection, so wire symbols, terminal
+agreement, and real timing remain unvalidated.
 
-## What I think is good
+## 2. Work completed today
 
-- **The forced-reply rule gives exact tactics for free.** Once a piece
-  lands on a goal, the defender's only legal moves next turn are ones
-  that recapture there (`engine.py`'s `pending` filtering) — that's a
-  hard legal-move constraint, not a heuristic. It means any forced
-  goal-exchange sequence within the search horizon gets resolved by
-  exact terminal detection, which is the single biggest thing the old
-  bot got structurally wrong (it scored these positions with a linear
-  formula instead of searching them out).
-- **3×3 is provably solved**, not approximated. Depth 15 in under 5s,
-  `value == WIN`. There's no guessing left on this board size.
-- **5×5 search reliably beats the greedy baseline** at a realistic time
-  budget, in both colors, without the old pathology where a longer time
-  budget made play worse. That was the strongest signal that the earlier
-  bug was in the rules model, not the search algorithm.
-- **The self-checks caught real mistakes during this rebuild.** When I
-  first wrote `engine.py`'s self-check, I hand-derived the wrong set of
-  legal moves for the opening position and the assertion failed
-  immediately — exactly the point of having one. The engine is only as
-  trustworthy as its self-check, and it's earned some trust already.
-- **The folder is now under git**, so "the source files vanished with no
-  copy anywhere" can't happen again the way it just did.
+### FlipFlop implementation
 
-## What I think is bad / unresolved
+- Organized the bot under `bots/flipflop/` so future GameArena bots can live in
+  separate sibling folders.
+- Implemented and hardened the shared 3x3/5x5 rule engine.
+- Corrected goal timing: non-recaptures remain rule-legal, but only a goal
+  recapture survives an active threat.
+- Implemented iterative-deepening negamax with alpha-beta pruning.
+- Added an exact-history transposition key so threefold repetition cannot reuse
+  an unsafe cached result.
+- Added distance-aware terminal values so the bot prefers faster wins and delays
+  unavoidable losses.
+- Added deadline-safe fallbacks and search telemetry.
+- Added 5x5 evaluation for goal attacks, defence, meaningful mobility,
+  post-flip readiness, and low-weight material.
+- Added a GameArena SDK 0.5.3 adapter with home-row inference, server/local move
+  intersection, history reconstruction, and defensive fallbacks.
+- Added size-aware offline self-play against random, greedy, and shallow-search
+  baselines as both colours.
 
-- **Nothing has been verified against the live server, at all, this
-  session.** `ROOM_ID_3X3` in `.env` is stale (`ROOM_NOT_FOUND`),
-  `ROOM_ID_5X5` / `GAME_SERVER_WS_5X5` are blank. Every claim about board
-  orientation, the starting position, and the wire format is inference
-  from documentation and the rulebook, not observation. `infer_home_rows`
-  and `infer_pending` were specifically written to reduce the damage a
-  wrong inference would cause, but they haven't been exercised against a
-  real board even once.
-- **The offline-testing `SETUP` starting position is itself inferred, not
-  confirmed.** I overrode the old `SETUP` (which came from docs.md's "raw
-  board" example strings) because those strings have an impossible
-  asymmetric piece count (2 black pieces vs. 3 white on 3×3) — clear
-  evidence they're a format illustration, not a real starting position —
-  and used the rulebook-described full-baseline setup instead. That's a
-  reasonable inference, not a verified fact. It only matters for offline
-  testing though: live play always reads `state.board` from the server
-  directly and never touches `SETUP`.
-- **`SEARCH_TIME_BUDGET=8.0` is a guess.** The SDK strips
-  `turn_timeout_seconds` from what a Python bot sees; only the raw
-  WebSocket protocol exposes it. Nobody has confirmed what the real
-  per-turn deadline is. If it's shorter than 8s, the bot will be cutting
-  it close or timing out; if it's much longer, the bot is leaving search
-  depth on the table for free.
-- **Evaluation weights (1200 / 400 / 150 / 100) are unvalidated.** They're
-  "reasonable starting scales," explicitly not tuned — no ablation
-  testing, no self-play tournament, nothing. They only matter when 5×5
-  search hits its depth/time cutoff and has to fall back to a static
-  score, which happens on most 5×5 moves given the branching factor, so
-  this is not a minor detail.
-- **Sample sizes so far are smoke-test scale (4 games), not evidence.**
-  Enough to confirm nothing crashes and the old pathology is gone, not
-  enough to claim a real win rate against greedy.
-- **No disconnect/reconnect handling in `bot.py`.** Docs say there's no
-  state-resume protocol — a dropped connection mid-game is a forfeit.
-  There's no retry logic at all right now.
-- **No game logging.** Nothing persists board/move/eval history per game,
-  which will make debugging a live loss (or building a self-play dataset
-  later) harder than it needs to be.
-- **3×3 re-solves from scratch every game** despite being fully solved —
-  no cached tablebase, so every game pays the ~5s solve cost again
-  instead of an instant lookup. Minor, not urgent.
+### Correctness hardening
 
-## What to work on next, in order
+- Found a failure path where a search exception could choose the first legal
+  move even when a goal-saving recapture existed.
+- Fixed exception and invalid-result fallback to prefer a survival recapture.
+- Strengthened final validation so a searched move must belong to the
+  server/local intersection, not only the server list.
+- Added regression tests for both failures.
+- Rechecked rules, search, evaluation, adapter, replay, and self-play behavior.
 
-1. **Get a fresh practice room** (Practice page in the GameArena UI, both
-   3×3 and 5×5) and run `python bot.py 3x3 practice` /
-   `python bot.py 5x5 practice`. Confirm `infer_home_rows` and
-   `infer_pending` match what the server actually sends, and that the
-   bot never falls back to the "local move disagreed with server" safety
-   net. This is the one thing that blocks trusting anything else here.
-2. **Pin down the real turn timeout.** Either capture it from a raw
-   WebSocket `game_start` message during the practice run above, or watch
-   for how close to the edge `SEARCH_TIME_BUDGET=8.0` actually is, and
-   adjust.
-3. **Run Human vs Bot in practice** before queuing competitively, per the
-   normal GameArena flow.
-4. **Run a real selfplay batch (50–100+ games)** now that the determinism
-   bug is fixed, to get an actual win-rate number instead of a 4-game
-   smoke test, and to shake out edge cases across more lines.
-5. **Only after 1–4 are done**, consider tuning the evaluation weights
-   via ablation testing (drop one term at a time, see if win rate drops)
-   — tuning a heuristic before confirming the plumbing around it works
-   would be solving the wrong problem first.
-6. Optional, low priority: cache a 3×3 tablebase instead of re-solving
-   each game; add basic game logging.
+### Documentation
+
+- Added `bots/flipflop/FIVE_BY_FIVE_ENGINE_PLAN.md`.
+- Added `bots/flipflop/HOW_THE_BOT_WORKS.md`.
+- Updated `bots/flipflop/README.md`.
+- Added `bots/flipfour/FLIPFOUR_ENGINE_AND_BOT_STRATEGY.md`.
+- Replaced this project handoff with the current project-level version.
+
+### Knowledge graph and Obsidian
+
+- Graphified the GameArena repository.
+- Generated 264 nodes, 498 relationships, and 11 communities.
+- Exported 275 notes and a structured canvas into the existing Obsidian vault at
+  `C:\Users\natan\VSC Code\graphify-out\Projects\GameArena\Generated Graphify`.
+- Added project-local Graphify instructions in `AGENTS.md`.
+- Updated `.gitignore` for Graphify intermediates and generated output.
+
+## 3. Bot inventory
+
+| Name in output | Purpose | Competition implementation? | Location |
+| --- | --- | --- | --- |
+| `full` | Actual time-bounded alpha-beta bot | Yes | `bot.py` + `search.py` + `engine.py` |
+| `random` | Random legal baseline | No | `selfplay.py` |
+| `greedy` | One-ply goal-access baseline | No | `greedy.py` |
+| `shallow` | Depth-2 search baseline | No | `selfplay.py` |
+
+When `selfplay.py` reports `full=white` or `full=black`, `full` is the real bot.
+The named row opponent is only an offline baseline.
+
+Running this command uses the full live bot:
+
+```powershell
+python bot.py 5x5
+```
+
+It does not randomly select between the baseline policies.
+
+## 4. FlipFlop architecture
+
+### Rules engine
+
+`bots/flipflop/engine.py` owns:
+
+- board validation and coordinate conversion;
+- plus and cross movement;
+- blockers and goal-only captures;
+- mandatory flipping;
+- separate rule-legal and survival-recapture APIs;
+- goal-survival timing;
+- immobilization helpers.
+
+### Search engine
+
+`bots/flipflop/search.py` owns:
+
+- iterative deepening;
+- negamax and alpha-beta pruning;
+- exact terminal ordering;
+- distance-aware win/loss values;
+- repetition-safe transposition entries;
+- forced goal-reply extensions;
+- evaluation and move ordering;
+- deadline handling and telemetry.
+
+The exact score is `100000`. Values close to it encode distance:
+
+```text
+99998 = forced win in about 2 plies
+99992 = forced win in about 8 plies
+```
+
+### Live adapter
+
+`bots/flipflop/bot.py` owns:
+
+- configuration validation;
+- practice and competitive entry points;
+- SDK callbacks;
+- actual-board parsing;
+- safe orientation inference;
+- observed and predicted repetition history;
+- server/local move comparison;
+- legal move submission and fallback.
+
+### Offline league
+
+`bots/flipflop/selfplay.py` runs the full bot against three baselines as White
+and Black. Its arguments are:
+
+```text
+board_size games_per_baseline_per_colour seconds_per_full_move rng_seed
+```
+
+The RNG seed reproduces random and tie-breaking choices. Positive wall-clock
+search budgets can still vary completed depth slightly with machine load.
+
+## 5. What is verified and working
+
+### Automated verification
+
+- Full offline suite: **67/67 tests passed**.
+- Engine self-check: passed.
+- Search self-check: passed.
+- 3x3 start search reached depth 15 with a forced-win value in the verification
+  environment.
+- Python compilation: passed.
+- Zero and tiny time budgets return legal fallbacks.
+- Alpha-beta matches an unpruned reference search at tested small depths.
+- Adapter tests open no live socket.
+
+### Live 5x5 practice evidence
+
+A live practice game ran as Black and submitted 11 moves. During the supplied
+log:
+
+- every shown move was accepted;
+- no `rules mismatch` warning appeared;
+- ordinary searches reached depth 7-8 at roughly 37,000-41,000 nodes;
+- the search found a forced line whose values progressed from `99992` to
+  `99994`, `99996`, and `99998`.
+
+That sequence is internally consistent with a forced win becoming two plies
+closer after each complete turn pair. The actual `game_end` result was not
+captured in the bot log, so the handoff does not claim the server-confirmed
+result.
+
+### Offline 5x5 league evidence
+
+Command:
+
+```powershell
+python selfplay.py 5 5 0.25 17
+```
+
+Results across 30 games:
+
+| Opponent | Full as White | Full as Black | Combined |
+| --- | --- | --- | --- |
+| Random | 5-0 | 5-0 | 10-0 |
+| Greedy | 5-0 | 5-0 | 10-0 |
+| Shallow depth-2 | 5-0 | 2-3 | 7-3 |
+| Total | 15-0 | 12-3 | **27-3** |
+
+This is a strong smoke result, not a statistically meaningful strength claim.
+The 2-3 result as Black against shallow White is the main result that deserves
+more investigation.
+
+## 6. What failed or required correction
+
+### Correctness issues found and fixed
+
+- Search failure fallback originally selected `candidates[0]`, which could be an
+  avoidable losing move during a goal threat. It now prefers a valid recapture.
+- Final adapter validation originally checked the server list but not the full
+  server/local intersection. It now checks the intersection.
+- Documentation originally used plain system `python` even though the SDK was
+  installed in `.venv`. Repository-root commands now use the virtual-environment
+  executable where appropriate.
+- Seeded self-play was initially described too strongly. The seed fixes RNG
+  choices, but positive wall-clock search can still vary depth and telemetry.
+
+### Tooling failures and recovery
+
+- The first Graphify semantic extraction worker stalled. A bounded replacement
+  extraction completed the documentation graph.
+- Graphify report and benchmark output initially failed under Windows CP1252
+  when printing Unicode characters. Both succeeded when rerun as UTF-8.
+- The documented `graphify Codex install` capitalization did not match the
+  installed CLI. The actual `graphify codex install` command worked.
+- The generated Codex instruction used `python3`, but Graphify was installed for
+  `python`. `AGENTS.md` was corrected to use the working interpreter.
+- Poppler and `pdfplumber` were unavailable for the official rulebook. The
+  installed `pypdf` parser and the supplied page images were used instead.
+
+### Graph quality limitation
+
+The generated graph is useful for navigation, but some inferred edges are noisy.
+For example, configuration validation was inferred to use `Move` more directly
+than the code supports. Graph edges marked `INFERRED` must be treated as leads,
+not facts.
+
+## 7. Current risks and unverified assumptions
+
+- No ranked FlipFlop match has been run.
+- The actual ranked turn timeout is still unknown.
+- Live play has been exercised as Black, but not explicitly validated as White.
+- The SDK does not expose a complete authoritative board history. Repetition
+  history is reconstructed from observed and predicted boards.
+- The live `game_end` result is not currently printed or persisted by the bot.
+- FlipFlop evaluation weights are tested hypotheses, not tuned evidence.
+- Thirty offline games against weak baselines do not establish competitive
+  strength.
+- Positive time budgets introduce small machine-timing variability.
+- The Graphify output must be refreshed after documentation changes if those
+  changes should appear in semantic graph nodes.
+
+## 8. Git and delivery status
+
+The working tree is intentionally not staged or committed. Current Git reports:
+
+- the old root `bot.py`, `engine.py`, `greedy.py`, `search.py`, and `selfplay.py`
+  as deleted;
+- the replacement `bots/` tree as untracked;
+- documentation and configuration changes as modified or untracked.
+
+This is a delivery risk: a tracked-only commit could delete the old bot without
+including the replacement. Before committing, run:
+
+```powershell
+git add -A
+git diff --cached --stat
+git diff --cached
+```
+
+Inspect the complete staged diff before creating a commit. Do not commit `.env`.
+
+## 9. FlipFour implementation status
+
+FlipFour now has an immutable bitboard engine, time-bounded threat-aware search,
+SDK adapter, and offline self-play under:
+
+```text
+bots/flipfour/
+```
+
+Implemented approach:
+
+- separate FlipFour engine;
+- 25-bit board masks;
+- placement and movement actions;
+- jumping movement and no captures;
+- iterative-deepening alpha-beta;
+- symmetry-canonical transposition keys;
+- immediate-win, forced-block, and double-threat search;
+- open-line, hand-flexibility, and face-reachability evaluation.
+- seeded random, line/threat greedy, shallow alpha-beta, and full alpha-beta
+  policies tested as both colours.
+
+Do not reuse FlipFlop goal, capture, blocker, or repetition rules.
+
+Before competitive use, live validation must confirm:
+
+- top-left `A1` coordinate orientation;
+- `HAND` placement serialization and face names;
+- exact four-consecutive terminal behavior;
+- any server draw or turn-cap policy.
+
+## 10. Commands
+
+From `C:\Users\natan\game_arena`:
+
+```powershell
+# Complete FlipFlop tests
+.\.venv\Scripts\python.exe -m unittest discover -s bots/flipflop/tests -v
+
+# Engine and search self-checks
+.\.venv\Scripts\python.exe bots/flipflop/engine.py
+.\.venv\Scripts\python.exe bots/flipflop/search.py
+
+# Quick 5x5 offline smoke league
+.\.venv\Scripts\python.exe bots/flipflop/selfplay.py 5 1 0.01 17
+
+# Larger 5x5 league
+.\.venv\Scripts\python.exe bots/flipflop/selfplay.py 5 20 0.25 42
+
+# 3x3 league
+.\.venv\Scripts\python.exe bots/flipflop/selfplay.py 3 5 0.25 17
+
+# Live practice
+.\.venv\Scripts\python.exe bots/flipflop/bot.py 3x3 practice
+.\.venv\Scripts\python.exe bots/flipflop/bot.py 5x5 practice
+
+# Competitive matchmaking
+.\.venv\Scripts\python.exe bots/flipflop/bot.py 3x3
+.\.venv\Scripts\python.exe bots/flipflop/bot.py 5x5
+
+# Complete FlipFour tests
+.\.venv\Scripts\python.exe -m unittest discover -s bots/flipfour/tests -v
+
+# Bounded FlipFour league: games-per-baseline-per-color seconds seed max-plies
+.\.venv\Scripts\python.exe bots/flipfour/selfplay.py 1 0.01 17 60
+
+# FlipFour live entry points (not yet live-validated)
+.\.venv\Scripts\python.exe bots/flipfour/bot.py practice
+.\.venv\Scripts\python.exe bots/flipfour/bot.py
+```
+
+When already inside `bots/flipflop/` with `(.venv)` active, shorter commands such
+as `python bot.py 5x5 practice` and `python selfplay.py 5 5 0.25 17` are valid.
+
+## 11. Recommended next work, in order
+
+1. **Protect the implementation in Git.** Stage everything, inspect the staged
+   move, and commit only after confirming the replacement `bots/` tree is
+   included and `.env` is excluded.
+2. **Add persistent game-result logging.** Record colour, moves, final board,
+   winner, reason, search telemetry, and elapsed time without credentials.
+3. **Run live 5x5 practice as White.** Confirm legal-move agreement, orientation,
+   result logging, and time margin.
+4. **Measure the ranked deadline safely.** Do not assume the current five-second
+   budget is safe.
+5. **Run larger multi-seed self-play.** Investigate the full bot's Black results
+   against shallow White before changing evaluation weights.
+6. **Validate FlipFour in live practice as both colours.** Confirm the provisional
+   black-cross symbol, top-left coordinates, placement faces, terminal result,
+   server/local action agreement, and deadline margin.
+7. **Update Graphify after meaningful documentation or code changes.** Keep the
+   project graph aligned with the repository.
+
+## 12. Definition of a useful handoff
+
+This handoff intentionally records:
+
+- what was changed;
+- which bot is the real bot;
+- how each bot works;
+- objective verification evidence;
+- failures and their fixes;
+- unresolved risks and assumptions;
+- exact commands;
+- Git delivery state;
+- the next prioritized actions.
+
+Those sections are sufficient for another developer or future session to resume
+without reconstructing today's decisions from chat history.

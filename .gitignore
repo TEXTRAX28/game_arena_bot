@@ -2,3 +2,9 @@
 __pycache__/
 *.pyc
 .env
+
+# Graphify local cache, intermediate extraction files, and generated graph.
+.graphify_python
+.graphify_*.json
+.graphify_*.txt
+graphify-out/
