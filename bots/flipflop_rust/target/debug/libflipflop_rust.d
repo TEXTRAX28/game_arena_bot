@@ -1,0 +1,1 @@
+C:\Users\natan\game_arena\bots\flipflop_rust\target\debug\libflipflop_rust.rlib: C:\Users\natan\game_arena\bots\flipflop_rust\src\board.rs C:\Users\natan\game_arena\bots\flipflop_rust\src\eval.rs C:\Users\natan\game_arena\bots\flipflop_rust\src\lib.rs C:\Users\natan\game_arena\bots\flipflop_rust\src\rules.rs C:\Users\natan\game_arena\bots\flipflop_rust\src\search.rs

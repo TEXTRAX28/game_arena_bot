@@ -1,0 +1,14 @@
+C:\Users\natan\game_arena\bots\flipflop_rust\target\release\deps\serde-6ace0066db47486a.d: C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\lib.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\integer128.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\mod.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\de.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\ser.rs C:\Users\natan\game_arena\bots\flipflop_rust\target\release\build\serde-7b1c69a4c03f9f9b\out/private.rs
+
+C:\Users\natan\game_arena\bots\flipflop_rust\target\release\deps\libserde-6ace0066db47486a.rlib: C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\lib.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\integer128.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\mod.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\de.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\ser.rs C:\Users\natan\game_arena\bots\flipflop_rust\target\release\build\serde-7b1c69a4c03f9f9b\out/private.rs
+
+C:\Users\natan\game_arena\bots\flipflop_rust\target\release\deps\libserde-6ace0066db47486a.rmeta: C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\lib.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\integer128.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\mod.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\de.rs C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\ser.rs C:\Users\natan\game_arena\bots\flipflop_rust\target\release\build\serde-7b1c69a4c03f9f9b\out/private.rs
+
+C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\lib.rs:
+C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\integer128.rs:
+C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\mod.rs:
+C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\de.rs:
+C:\Users\natan\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.228\src\private\ser.rs:
+C:\Users\natan\game_arena\bots\flipflop_rust\target\release\build\serde-7b1c69a4c03f9f9b\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\natan\\game_arena\\bots\\flipflop_rust\\target\\release\\build\\serde-7b1c69a4c03f9f9b\\out
