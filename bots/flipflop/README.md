@@ -8,6 +8,19 @@ For ranked mode
 ```
 python bot.py 5x5
 ```
+For selfplay you can choose for example 
+```
+python selfplay.py 3 10 0.8 55
+```
+3 = 3x3 board  
+10 = 10 games per session so 10x5 = 50 games  
+0.8 = thinking time  
+55 = RNG 
+
+There are three simple bots that you can use for selfplay
+- random bot 
+- greedy bot 
+- shallow-depth bot
 
 # FlipFlop bot
 
