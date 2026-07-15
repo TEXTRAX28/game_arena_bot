@@ -1,3 +1,14 @@
+# Run 
+For practice mode 3x3 or 5x5 (just change from 3x3 to 5x5) and change the ROOM_ID_3X3 or ROOM_ID_5X5 to play
+```
+python bot.py 3x3 practice
+```
+
+For ranked mode
+```
+python bot.py 5x5
+```
+
 # FlipFlop bot
 
 This directory contains one shared Python engine and search bot for GameArena
