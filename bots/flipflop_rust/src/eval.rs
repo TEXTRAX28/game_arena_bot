@@ -3,7 +3,7 @@
 //! dynamically-inferred home rows) combined with the local tactical features
 //! from the Python reference engine (`bots/flipflop/search.py`).
 
-use crate::board::{Board, Color};
+use crate::board::{Board, Color, Side};
 use crate::rules::legal_moves;
 use std::collections::VecDeque;
 
@@ -174,23 +174,27 @@ pub fn score_feature_difference(mine: &EvalFeatures, theirs: &EvalFeatures, w: &
 /// Whether the moved piece's post-flip face has a clear, currently-open ray
 /// to the opponent's goal -- a one-move-ahead readiness signal, distinct
 /// from `goal_attacks` (immediate entry, counted separately).
-fn is_useful_post_flip_ready(b: &Board, m: crate::board::Move, color: Color, dist: &GoalDistances) -> bool {
+fn is_useful_post_flip_ready(
+    b: &Board,
+    m: crate::board::Move,
+    color: Color,
+    dist: &GoalDistances,
+    occupied: u32,
+) -> bool {
     let n = b.n as i32;
     let opponent_goal = b.own_goal(color.opponent());
     if m.to == opponent_goal {
         return false; // already counted as an immediate goal attack
     }
-    let (color_piece_side, _) = b.piece_at(m.from).expect("post-flip check: no piece at from");
-    let _ = color_piece_side;
-    let (_, side) = b.piece_at(m.from).unwrap();
+    let from_bit = 1u32 << m.from;
+    let own_plus = match color {
+        Color::White => b.wr,
+        Color::Black => b.br,
+    };
+    let side = if own_plus & from_bit != 0 { Side::Plus } else { Side::Cross };
 
-    let goal_piece = b.piece_at(opponent_goal);
-    if opponent_goal != m.from {
-        if let Some((goal_color, _)) = goal_piece {
-            if goal_color == color {
-                return false; // a different own piece already blocks the goal
-            }
-        }
+    if opponent_goal != m.from && b.color_bb(color) & (1u32 << opponent_goal) != 0 {
+        return false; // a different own piece already blocks the goal
     }
 
     let (from_col, from_row) = ((m.from % b.n) as i32, (m.from / b.n) as i32);
@@ -213,10 +217,9 @@ fn is_useful_post_flip_ready(b: &Board, m: crate::board::Move, color: Color, dis
     let step_col = if delta_col == 0 { 0 } else if delta_col > 0 { 1 } else { -1 };
     let step_row = if delta_row == 0 { 0 } else if delta_row > 0 { 1 } else { -1 };
     let (mut c, mut r) = (to_col + step_col, to_row + step_row);
-    let occ = b.occupied();
     while (c, r) != (goal_col, goal_row) {
         let sq = (r * n + c) as u8;
-        if (c, r) != (from_col, from_row) && occ & (1u32 << sq) != 0 {
+        if (c, r) != (from_col, from_row) && occupied & (1u32 << sq) != 0 {
             return false;
         }
         c += step_col;
@@ -248,6 +251,7 @@ pub fn evaluate_features(
     let mut goal_defenses = 0;
     let mut movable_mask: u32 = 0;
     let mut post_flip_ready_mask: u32 = 0;
+    let occupied = b.occupied();
 
     for &m in moves {
         per_square_counts[m.from as usize] += 1;
@@ -258,7 +262,7 @@ pub fn evaluate_features(
         if m.to == own_goal {
             goal_defenses += 1;
         }
-        if is_useful_post_flip_ready(b, m, color, dist) {
+        if is_useful_post_flip_ready(b, m, color, dist, occupied) {
             post_flip_ready_mask |= 1 << m.from;
         }
     }
@@ -288,12 +292,13 @@ pub fn evaluate_features(
 /// `my_moves`, when given, must be `turn`'s own legal moves (the search
 /// already generated them); the opponent's hypothetical moves are always
 /// generated fresh since no caller has them yet at this point.
-pub fn heuristic(
+fn heuristic_impl(
     b: &Board,
     turn: Color,
     dist: &GoalDistances,
     weights: &EvalWeights,
     my_moves: Option<&[crate::board::Move]>,
+    generated: impl FnOnce(usize, usize),
 ) -> i32 {
     let opponent = turn.opponent();
     // `legal_moves` generates for whichever colour `board.turn` names, so a
@@ -301,22 +306,70 @@ pub fn heuristic(
     // position from the non-mover's perspective, as tests and any future
     // analysis tooling may do) needs a turn-forced copy, not `b` directly.
     let owned;
+    let mut generated_current_list = 0;
     let my_moves_ref: &[crate::board::Move] = match my_moves {
         Some(m) => m,
         None => {
             let mut mine_board = *b;
             mine_board.turn = turn;
             owned = legal_moves(&mine_board);
+            generated_current_list = owned.len();
             &owned
         }
     };
     let mut flipped = *b;
     flipped.turn = opponent;
     let opponent_moves = legal_moves(&flipped);
+    generated(
+        usize::from(my_moves.is_none()) + 1,
+        if my_moves.is_none() {
+            generated_current_list + opponent_moves.len()
+        } else {
+            opponent_moves.len()
+        },
+    );
 
     let mine = evaluate_features(b, turn, dist, my_moves_ref);
     let theirs = evaluate_features(b, opponent, dist, &opponent_moves);
     score_feature_difference(&mine, &theirs, weights)
+}
+
+pub fn heuristic(
+    b: &Board,
+    turn: Color,
+    dist: &GoalDistances,
+    weights: &EvalWeights,
+    my_moves: Option<&[crate::board::Move]>,
+) -> i32 {
+    // The empty callback is eliminated in production builds, so telemetry
+    // does not add counters or branches to the default search hot path.
+    heuristic_impl(b, turn, dist, weights, my_moves, |_, _| {})
+}
+
+#[cfg(feature = "search-stats")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EvalMoveGeneration {
+    pub lists: u64,
+    pub moves: u64,
+}
+
+/// Evaluation plus exact accounting for the legal-move lists generated
+/// inside evaluation. A supplied current-side list is reused and therefore
+/// is not counted; evaluation always generates one opponent list.
+#[cfg(feature = "search-stats")]
+pub fn heuristic_with_generation_stats(
+    b: &Board,
+    turn: Color,
+    dist: &GoalDistances,
+    weights: &EvalWeights,
+    my_moves: Option<&[crate::board::Move]>,
+) -> (i32, EvalMoveGeneration) {
+    let mut stats = EvalMoveGeneration::default();
+    let value = heuristic_impl(b, turn, dist, weights, my_moves, |lists, moves| {
+        stats.lists = lists as u64;
+        stats.moves = moves as u64;
+    });
+    (value, stats)
 }
 
 #[cfg(test)]
@@ -379,5 +432,29 @@ mod tests {
         let white_value = heuristic(&b, Color::White, &dist, &weights, None);
         let black_value = heuristic(&b, Color::Black, &dist, &weights, None);
         assert_eq!(white_value, -black_value);
+    }
+
+    #[cfg(feature = "search-stats")]
+    #[test]
+    fn generation_stats_count_only_lists_created_inside_evaluation() {
+        let b = Board::initial(5);
+        let dist = GoalDistances::new(&b);
+        let weights = EvalWeights::default();
+        let own = legal_moves(&b);
+
+        let (_, reused) =
+            heuristic_with_generation_stats(&b, b.turn, &dist, &weights, Some(&own));
+        let mut opponent_board = b;
+        opponent_board.turn = b.turn.opponent();
+        assert_eq!(reused.lists, 1);
+        assert_eq!(reused.moves, legal_moves(&opponent_board).len() as u64);
+
+        let (_, generated_both) =
+            heuristic_with_generation_stats(&b, b.turn, &dist, &weights, None);
+        assert_eq!(generated_both.lists, 2);
+        assert_eq!(
+            generated_both.moves,
+            (own.len() + legal_moves(&opponent_board).len()) as u64
+        );
     }
 }

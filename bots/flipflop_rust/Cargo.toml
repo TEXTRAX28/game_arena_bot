@@ -11,6 +11,16 @@ path = "src/lib.rs"
 name = "flipflop_engine"
 path = "src/main.rs"
 
+[[example]]
+name = "search_bench"
+path = "examples/search_bench.rs"
+required-features = ["search-stats"]
+
+[features]
+default = ["parallel-search"]
+search-stats = []
+parallel-search = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -40,10 +40,78 @@ impl Side {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Hash)]
 pub struct Move {
     pub from: u8,
     pub to: u8,
+}
+
+/// Maximum legal moves in a valid FlipFlop position. Each player starts with
+/// at most five pieces and never gains one; on 5x5 a piece has at most eight
+/// ray destinations (four directions, at most four squares each). 3x3 is
+/// smaller, so `5 * 8` is a conservative bound for both supported boards.
+pub const MAX_LEGAL_MOVES: usize = 40;
+
+/// Allocation-free move buffer used at every search node.
+///
+/// The initialized array keeps this type entirely safe: no `unsafe` or
+/// `MaybeUninit` is needed, while only the `len` prefix is observable.
+#[derive(Clone, Debug)]
+pub struct MoveList {
+    moves: [Move; MAX_LEGAL_MOVES],
+    len: usize,
+}
+
+impl MoveList {
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            moves: [Move::default(); MAX_LEGAL_MOVES],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, m: Move) {
+        debug_assert!(
+            self.len < MAX_LEGAL_MOVES,
+            "legal move capacity exceeded; board violates the five-piece invariant"
+        );
+        self.moves[self.len] = m;
+        self.len += 1;
+    }
+}
+
+impl Default for MoveList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::ops::Deref for MoveList {
+    type Target = [Move];
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.moves[..self.len]
+    }
+}
+
+impl std::ops::DerefMut for MoveList {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.moves[..self.len]
+    }
+}
+
+impl IntoIterator for MoveList {
+    type Item = Move;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Move, MAX_LEGAL_MOVES>>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.moves.into_iter().take(self.len)
+    }
 }
 
 impl Move {
@@ -77,6 +145,10 @@ pub enum WireError {
     BadRowCount,
     BadLength,
     BadCell,
+    /// A player starts with exactly `n` pieces and captures can only reduce
+    /// that count. Rejecting impossible material at the protocol boundary
+    /// preserves the fixed-capacity move-list invariant.
+    TooManyPieces(Color),
 }
 
 impl Board {
@@ -121,26 +193,6 @@ impl Board {
             Some((Color::Black, Side::Cross))
         } else {
             None
-        }
-    }
-
-    #[inline]
-    fn clear_bit(&mut self, bit: Bitboard) {
-        let keep = !bit;
-        self.wr &= keep;
-        self.wb &= keep;
-        self.br &= keep;
-        self.bb &= keep;
-    }
-
-    #[inline]
-    fn set_piece(&mut self, color: Color, side: Side, sq: u8) {
-        let bit = 1u32 << sq;
-        match (color, side) {
-            (Color::White, Side::Plus) => self.wr |= bit,
-            (Color::White, Side::Cross) => self.wb |= bit,
-            (Color::Black, Side::Plus) => self.br |= bit,
-            (Color::Black, Side::Cross) => self.bb |= bit,
         }
     }
 
@@ -224,6 +276,12 @@ impl Board {
                 }
             }
         }
+        if b.white().count_ones() > b.n as u32 {
+            return Err(WireError::TooManyPieces(Color::White));
+        }
+        if b.black().count_ones() > b.n as u32 {
+            return Err(WireError::TooManyPieces(Color::Black));
+        }
         Ok(b)
     }
 
@@ -256,21 +314,85 @@ impl Board {
     /// from `legal_moves`) is captured. Panics if `from` is empty -- callers
     /// only ever apply moves drawn from `legal_moves`.
     pub fn make(&self, m: Move) -> Board {
-        let mut nb = *self;
-        let (color, side) = self
-            .piece_at(m.from)
-            .expect("make: no piece at `from` square");
         let from_bit = 1u32 << m.from;
         let to_bit = 1u32 << m.to;
+        let mut nb = *self;
 
-        nb.clear_bit(from_bit);
         if self.occupied() & to_bit != 0 {
-            nb.clear_bit(to_bit);
+            nb.wr &= !to_bit;
+            nb.wb &= !to_bit;
+            nb.br &= !to_bit;
+            nb.bb &= !to_bit;
             nb.since_capture = 0;
         } else {
             nb.since_capture = self.since_capture.saturating_add(1);
         }
-        nb.set_piece(color, side.flipped(), m.to);
+
+        if self.wr & from_bit != 0 {
+            nb.wr &= !from_bit;
+            nb.wb |= to_bit;
+        } else if self.wb & from_bit != 0 {
+            nb.wb &= !from_bit;
+            nb.wr |= to_bit;
+        } else if self.br & from_bit != 0 {
+            nb.br &= !from_bit;
+            nb.bb |= to_bit;
+        } else if self.bb & from_bit != 0 {
+            nb.bb &= !from_bit;
+            nb.br |= to_bit;
+        } else {
+            panic!("make: no piece at `from` square");
+        }
+        nb.turn = self.turn.opponent();
+        nb
+    }
+
+    /// Fast path for a move emitted by `legal_moves`. Such a move always
+    /// belongs to `turn`, so the other colour's two bitboards need not be
+    /// tested to discover the mover and only enemy destination bits can be
+    /// captured.
+    #[inline]
+    pub(crate) fn make_generated(&self, m: Move) -> Board {
+        let from_bit = 1u32 << m.from;
+        let to_bit = 1u32 << m.to;
+        let mut nb = *self;
+
+        match self.turn {
+            Color::White if self.wr & from_bit != 0 => {
+                nb.wr &= !from_bit;
+                nb.wb |= to_bit;
+            }
+            Color::White => {
+                debug_assert!(self.wb & from_bit != 0);
+                nb.wb &= !from_bit;
+                nb.wr |= to_bit;
+            }
+            Color::Black if self.br & from_bit != 0 => {
+                nb.br &= !from_bit;
+                nb.bb |= to_bit;
+            }
+            Color::Black => {
+                debug_assert!(self.bb & from_bit != 0);
+                nb.bb &= !from_bit;
+                nb.br |= to_bit;
+            }
+        }
+
+        if self.occupied() & to_bit != 0 {
+            match self.turn {
+                Color::White => {
+                    nb.br &= !to_bit;
+                    nb.bb &= !to_bit;
+                }
+                Color::Black => {
+                    nb.wr &= !to_bit;
+                    nb.wb &= !to_bit;
+                }
+            }
+            nb.since_capture = 0;
+        } else {
+            nb.since_capture = self.since_capture.saturating_add(1);
+        }
         nb.turn = self.turn.opponent();
         nb
     }
@@ -318,6 +440,27 @@ mod tests {
         assert_eq!(b.to_wire(), "aaa/ooo/xxx");
         let reparsed = Board::try_parse(&b.to_wire(), Color::White, 0, 2).unwrap();
         assert_eq!(reparsed, b);
+    }
+
+    #[test]
+    fn parser_rejects_impossible_material_before_move_generation() {
+        // This formerly reached MoveList::push with more pieces than a real
+        // game can contain and could panic instead of returning a protocol
+        // error.
+        assert_eq!(
+            Board::try_parse("xxxxx/xxxxx/ooooo/ooooo/ooooo", Color::White, 0, 4),
+            Err(WireError::TooManyPieces(Color::White))
+        );
+        assert_eq!(
+            Board::try_parse("aaaaa/aoooo/ooooo/ooooo/xxxxx", Color::Black, 0, 4),
+            Err(WireError::TooManyPieces(Color::Black))
+        );
+    }
+
+    #[test]
+    fn parser_accepts_material_at_the_board_size_boundary() {
+        assert!(Board::try_parse("aaaaa/ooooo/ooooo/ooooo/xxxxx", Color::White, 0, 4).is_ok());
+        assert!(Board::try_parse("aaa/ooo/xxx", Color::Black, 0, 2).is_ok());
     }
 
     #[test]
